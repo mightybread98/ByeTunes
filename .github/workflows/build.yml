@@ -1,0 +1,62 @@
+name: Build ByeTunes IPA (iOS 15+)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout ByeTunes
+        uses: actions/checkout@v4
+
+      - name: Setup Rust for iOS (arm64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Build idevice-ffi
+        run: |
+          git clone --depth 1 https://github.com/jkcoxson/idevice.git /tmp/idevice
+          cd /tmp/idevice
+          export IPHONEOS_DEPLOYMENT_TARGET=15.0
+          cargo build --release --package idevice-ffi --target aarch64-apple-ios
+          cp target/aarch64-apple-ios/release/libidevice_ffi.a "${GITHUB_WORKSPACE}/MusicManager/"
+          find /tmp/idevice -name "idevice.h" -exec cp {} "${GITHUB_WORKSPACE}/MusicManager/" \;
+
+      - name: Prepare Config.plist
+        run: |
+          if [ ! -f MusicManager/Config.plist ]; then
+            cp Config.example.plist MusicManager/Config.plist
+          fi
+
+      - name: Build Xcode Project
+        run: |
+          xcodebuild \
+            -project MusicManager.xcodeproj \
+            -scheme MusicManager \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build \
+            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package ByeTunes.ipa
+        run: |
+          mkdir -p Payload
+          APP_PATH=$(find build -name "*.app" -type d | head -n 1)
+          cp -r "$APP_PATH" Payload/
+          zip -r ByeTunes.ipa Payload
+
+      - name: Upload ByeTunes.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: ByeTunes-iOS15-arm64
+          path: ByeTunes.ipa
